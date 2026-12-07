@@ -22,6 +22,8 @@ There is no linter configured.
 - `dist/lcd.js` is a prebuilt copy of the `dot-matrix-lcd` dev dependency (global `LCD`) used only by the demo page; it is not produced by any npm script and is not published (see `files` in `package.json`).
 - `.github/workflows/publish.yml` runs on **every push to `main`**: `npm ci`, both builds, tests, then `npm publish` via npm trusted publishing (OIDC — needs Node 24 / npm 11, no `NPM_TOKEN`). The publish step is skipped when `version` in `package.json` is already on npm, so bump it whenever a push to `main` should release.
 
+- `.github/workflows/pages.yml` deploys the demo to GitHub Pages on every push to `main` (Pages source is set to "GitHub Actions", not the legacy branch build). It publishes only `multimeter.html`, `dmm.png`, `dist/` and a generated `index.html` redirect — add any new file the demo needs to its "Assemble site" step.
+
 ## Architecture
 
 Three CommonJS source files, bundled with Browserify `--standalone OwonBT`:
