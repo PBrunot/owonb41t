@@ -24,15 +24,14 @@ async function Start() {
 async function Stop() {
     log.info("Stop request received");
 
-    btState.stopRequest = true;
-    await utils.sleep(100);
-
-    while(btState.started || (btState.state != State.STOPPED && btState.state != State.NOT_CONNECTED))
-    {
-        btState.stopRequest = true;    
+    // The state machine clears btState.started once it has disconnected
+    while (btState.started) {
+        btState.stopRequest = true;
         await utils.sleep(100);
     }
-    btState.command = null;
+    if (btState.state != State.NOT_CONNECTED) {
+        btState.state = State.STOPPED;
+    }
     btState.stopRequest = false;
     log.warn("Stopped on request.");
     return true;
@@ -48,3 +47,5 @@ exports.SetLogLevel = SetLogLevel;
 exports.btState = BT.btState;
 exports.State = BT.State;
 exports.SetPacketLog = BT.SetPacketLog;
+exports.SetSimulation = BT.SetSimulation;
+exports.OnMeasurement = BT.OnMeasurement;

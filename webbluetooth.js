@@ -2,7 +2,7 @@
 
 /**
  *  Bluetooth handling module, including main state machine loop.
- *  This module interacts with browser for bluetooth comunications and pairing, and with SenecaMSC object.
+ *  This module interacts with browser for bluetooth comunications and pairing, and parses the OWON notifications.
  */
 
 const log = require('loglevel');
@@ -59,20 +59,19 @@ class APIState {
 
         // general statistics for debugging
         this.stats = {
-            "requests": 0,
             "responses": 0,
-            "modbus_errors": 0,
             "GATT disconnects": 0,
             "exceptions": 0,
             "subcribes": 0,
-            "commands": 0,
             "responseTime": 0.0,
             "lastResponseTime": 0.0,
             "last_connect": new Date(2020, 1, 1).toISOString()
         };
 
         this.options = {
-            "forceDeviceSelection": true
+            // Optional array of Web Bluetooth scan filters, e.g. [{ namePrefix: "BDM" }].
+            // When null, all nearby devices are listed in the browser pairing dialog.
+            "deviceFilters": null
         }
     }
 }
@@ -134,6 +133,7 @@ async function stateMachine() {
             nextAction = meterInit;
             break;
         case State.METER_INITIALIZING: // reading the meter status
+            nextAction = undefined;
             if (btState.state_cpt > (TIMEOUT_MS / DELAY_MS)) {
                 log.warn("Timeout in METER_INITIALIZING");
                 // Timeout, try to resubscribe
@@ -144,19 +144,15 @@ async function stateMachine() {
                 }
                 btState.state_cpt = 0;
             }
-            nextAction = undefined;
             break;
-        case State.IDLE: // ready to process commands from API
-            if (btState.command != null)
-                nextAction = processCommand;
-            else {
-                nextAction = refresh;
-            }
+        case State.IDLE: // receiving notifications, nothing to do
+            nextAction = undefined;
             break;
         case State.ERROR: // anytime an error happens
             nextAction = disconnect;
             break;
         case State.BUSY: // while a command in going on
+            nextAction = undefined;
             if (btState.state_cpt > (TIMEOUT_MS / DELAY_MS)) {
                 log.warn("Timeout in BUSY");
                 // Timeout, try to resubscribe
@@ -167,7 +163,6 @@ async function stateMachine() {
                 }
                 btState.state_cpt = 0;
             }
-            nextAction = undefined;
             break;
         case State.STOPPING:
             nextAction = disconnect;
@@ -200,24 +195,7 @@ async function stateMachine() {
 }
 
 /**
- * Called from state machine to execute a single command from btState.command property
- * */
-async function processCommand() {
-    try {
-        btState.command = null;
-        btState.state = State.IDLE;
-        log.debug("\t\tCompleted command executed");
-    }
-    catch (err) {
-        log.error("** error while executing command: " + err);
-        btState.state = State.METER_INIT;
-        btState.stats["exceptions"]++;
-    }
-}
-
-
-/**
- * Acquire the current mode and serial number of the device.
+ * Nothing to read from the meter at start: it only sends notifications.
  * */
 async function meterInit() {
     btState.state = State.IDLE;
@@ -227,7 +205,7 @@ async function meterInit() {
  * Close the bluetooth interface (unpair)
  * */
 async function disconnect() {
-    btState.command = null;
+    stopFakeNotifications();
     try {
         if (btState.btDevice != null) {
             if (btState.btDevice?.gatt?.connected) {
@@ -240,42 +218,119 @@ async function disconnect() {
         btState.btService = null;
     }
     catch { }
+    releaseCharacteristic();
+    clearMeasurement();
     btState.state = State.STOPPED;
+}
+
+/**
+ * Detach the notification handler from the current characteristic, if any.
+ * */
+function releaseCharacteristic() {
+    if (btState.charRead != null) {
+        try {
+            btState.charRead.removeEventListener('characteristicvaluechanged', handleNotifications);
+        } catch { }
+    }
+    btState.charRead = null;
+}
+
+/**
+ * Forget the last measurement, so that stale values are not presented as live.
+ * */
+function clearMeasurement() {
+    btState.response = null;
+    btState.parsedResponse = null;
+    btState.formattedResponse = '';
+    lastTimeStamp = 0;
 }
 
 /**
  * Event called by browser BT api when the device disconnect
  * */
 async function onDisconnected() {
-    log.warn("* GATT Server disconnected event, will try to reconnect *");
     btState.btService = null;
     btState.stats["GATT disconnects"]++;
+    clearMeasurement();
+    if (!btState.started || btState.state == State.STOPPING || btState.state == State.STOPPED) {
+        // The state machine is not running (or is closing): nothing to reconnect
+        log.warn("* GATT Server disconnected event *");
+        return;
+    }
+    log.warn("* GATT Server disconnected event, will try to reconnect *");
     btState.state = State.DEVICE_PAIRED; // Try to auto-reconnect the interfaces without pairing
 }
 
+const PACKET_SIZE = 6; // 3 x uint16
+const PACKET_LOG_KEY = "OwonBTTrace";
+const PACKET_LOG_MAX = 2000; // Oldest packets are dropped beyond this count
+
 /**
- * Joins the arguments into a single buffer
- * @returns {Buffer} concatenated buffer
+ * Appends a packet to the local storage trace. Never throws.
+ * @param {ArrayBuffer} buffer raw notification
  */
-function arrayBufferConcat() {
-    var length = 0;
-    var buffer = null;
-
-    for (var i in arguments) {
-        buffer = arguments[i];
-        length += buffer.byteLength;
+function logPacket(buffer) {
+    try {
+        var packet = { 'notification': utils.buf2hex(buffer), 'parsed': btState.parsedResponse };
+        var packets = window.localStorage.getItem(PACKET_LOG_KEY);
+        packets = (packets == null) ? [] : JSON.parse(packets);
+        packets.push(packet);
+        if (packets.length > PACKET_LOG_MAX) {
+            packets = packets.slice(packets.length - PACKET_LOG_MAX);
+        }
+        window.localStorage.setItem(PACKET_LOG_KEY, JSON.stringify(packets));
     }
-
-    var joined = new Uint8Array(length);
-    var offset = 0;
-
-    for (i in arguments) {
-        buffer = arguments[i];
-        joined.set(new Uint8Array(buffer), offset);
-        offset += buffer.byteLength;
+    catch (err) {
+        log.warn("Packet logging failed, disabling it: " + err.message);
+        logging = false;
     }
+}
 
-    return joined.buffer;
+/**
+ * Wall-clock date of an event. Event.timeStamp is relative to the page time origin
+ * in current browsers, and an epoch value in older ones.
+ * @param {Event} event
+ * @returns {Date}
+ */
+function eventDate(event) {
+    var ts = event.timeStamp;
+    if (typeof ts !== 'number' || isNaN(ts)) {
+        return new Date();
+    }
+    if (ts < 1e11 && typeof performance !== 'undefined' && typeof performance.timeOrigin === 'number') {
+        return new Date(performance.timeOrigin + ts);
+    }
+    return new Date(ts);
+}
+
+var measurementListeners = [];
+
+/**
+ * Registers a function called with btState.parsedResponse after each notification.
+ * @param {function} callback
+ * @returns {function} call it to unregister
+ */
+function OnMeasurement(callback) {
+    if (typeof callback !== 'function') {
+        throw new TypeError('Expected callback to be a function');
+    }
+    measurementListeners.push(callback);
+    return function () {
+        var idx = measurementListeners.indexOf(callback);
+        if (idx >= 0) {
+            measurementListeners.splice(idx, 1);
+        }
+    };
+}
+
+function notifyMeasurement() {
+    for (var listener of measurementListeners.slice()) {
+        try {
+            listener(btState.parsedResponse);
+        } catch (err) {
+            log.error("Exception in measurement callback", err);
+        }
+    }
 }
 
 var lastTimeStamp = 0;
@@ -286,46 +341,37 @@ var lastTimeStamp = 0;
 function handleNotifications(event) {
     var delay = 0;
     let value = event.target.value;
-    if (value != null) {
-        log.debug('<< ' + utils.buf2hex(value.buffer));
-        if (btState.response != null) {
-            btState.response = arrayBufferConcat(btState.response, value.buffer);
-        } else {
-            btState.response = value.buffer.slice();
-        }
-        // Keep the event original timestamp !!
-        btState.responseTimeStamp = new Date(event.timeStamp);
-        if (lastTimeStamp > 0) {
-            delay = event.timeStamp - lastTimeStamp; // ms between notifications
-        } else {
-            delay = 0;
-        }
-        lastTimeStamp = event.timeStamp;
-
-        parseResponse(btState.response, btState.responseTimeStamp);
-
-        // Log the packets
-        if (logging) {
-            var packet = { 'notification': utils.buf2hex(btState.response), 'parsed': btState.parsedResponse };
-            var packets = window.localStorage.getItem("OwonBTTrace");
-            if (packets == null) {
-                packets = []; // initialize array
-            }
-            else {
-                packets = JSON.parse(packets); // Restore the json persisted object
-            }
-            packets.push(packet); // Add the new object
-            window.localStorage.setItem("OwonBTTrace", JSON.stringify(packets));
-        }
-        
-        if (delay > 0) {
-            btState.stats["lastResponseTime"] = delay;
-            btState.stats["responseTime"] = (btState.stats["responseTime"] * (btState.stats["responses"]-1.0) + delay) / btState.stats["responses"];
-        }
-        btState.stats["responses"]++;
-
-        btState.response = null;
+    if (value == null) {
+        return;
     }
+    // Each notification is one complete packet
+    let buffer = value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength);
+    log.debug('<< ' + utils.buf2hex(buffer));
+    if (buffer.byteLength < PACKET_SIZE) {
+        log.warn("Notification too short, ignored: " + utils.buf2hex(buffer));
+        return;
+    }
+
+    // Keep the event original timestamp !!
+    btState.responseTimeStamp = eventDate(event);
+    if (lastTimeStamp > 0) {
+        delay = event.timeStamp - lastTimeStamp; // ms between notifications
+    }
+    lastTimeStamp = event.timeStamp;
+
+    parseResponse(buffer, btState.responseTimeStamp);
+
+    if (logging) {
+        logPacket(buffer);
+    }
+
+    if (delay > 0) {
+        btState.stats["lastResponseTime"] = delay;
+        btState.stats["responseTime"] = (btState.stats["responseTime"] * (btState.stats["responses"] - 1.0) + delay) / btState.stats["responses"];
+    }
+    btState.stats["responses"]++;
+
+    notifyMeasurement();
 }
 
 /* OWON */
@@ -387,7 +433,7 @@ function formatParsedResponse(fun, measurement, scale, overload) {
             break;
         case TempF:
             measure = "Temperature=";
-            units = "F";
+            units = "°F";
             break;
         case Diode:
             measure = "Diode=";
@@ -415,7 +461,7 @@ function formatParsedResponse(fun, measurement, scale, overload) {
             scale = "n";
             break;
         case 2:
-            scale = "micro";
+            scale = "µ";
             break;
         case 3:
             scale = "m";
@@ -424,10 +470,13 @@ function formatParsedResponse(fun, measurement, scale, overload) {
             scale = "";
             break;
         case 5:
-            scale = "kilo";
+            scale = "k";
             break;
         case 6:
-            scale = "mega";
+            scale = "M";
+            break;
+        default:
+            scale = "";
             break;
     }
     if (overload) {
@@ -446,8 +495,10 @@ function parseResponse(buffer, timestamp) {
     var func = (value.getUint16(0, true) >> 6) & 0x0f;
     var decimal = value.getUint8(0) & 0x07;
     var scale = (value.getUint8(0) >> 3) & 0x07;
-    var uint16val = value.getUint8(4) + 256 * value.getUint8(5);
-    if (uint16val < 0x7fff) {
+    var flags = value.getUint16(2, true);
+    var uint16val = value.getUint16(4, true);
+    // Signed magnitude: most significant bit is the sign
+    if ((uint16val & 0x8000) == 0) {
         measurement = uint16val / Math.pow(10.0, decimal);
     } else {
         measurement = -1.0 * (uint16val & 0x7fff) / Math.pow(10.0, decimal);
@@ -533,7 +584,13 @@ function parseResponse(buffer, timestamp) {
         "Timestamp": timestamp,
         "Value": measurement * normalization,
         "DateTime": new Date(),
-        "Decimal": decimal
+        "Decimal": decimal,
+        "Hold": (flags & 0x01) != 0,
+        "Relative": (flags & 0x02) != 0,
+        "AutoRange": (flags & 0x04) != 0,
+        "LowBattery": (flags & 0x08) != 0,
+        "Min": (flags & 0x10) != 0,
+        "Max": (flags & 0x20) != 0
     };
     btState.formattedResponse = formatParsedResponse(func, measurement, scale, overload);
 }
@@ -545,8 +602,7 @@ function parseResponse(buffer, timestamp) {
  * */
 async function btPairDevice() {
     btState.state = State.CONNECTING;
-    var forceSelection = true;
-    log.debug("btPairDevice(" + forceSelection + ")");
+    log.debug("btPairDevice()");
     try {
         if (typeof (navigator.bluetooth?.getAvailability) == 'function') {
             const availability = await navigator.bluetooth.getAvailability();
@@ -555,16 +611,14 @@ async function btPairDevice() {
                 throw new Error("Browser does not provide bluetooth");
             }
         }
-        var device = null;
-
-        // If not, request from user
-        if (device == null) {
-            device = await navigator.bluetooth
-                .requestDevice({
-                    acceptAllDevices: true,
-                    optionalServices: [BlueToothOWON.ServiceUuid]
-                });
+        var request = { optionalServices: [BlueToothOWON.ServiceUuid] };
+        var filters = btState.options?.deviceFilters;
+        if (Array.isArray(filters) && filters.length > 0) {
+            request.filters = filters;
+        } else {
+            request.acceptAllDevices = true;
         }
+        var device = await navigator.bluetooth.requestDevice(request);
         btState.btDevice = device;
         btState.state = State.DEVICE_PAIRED;
         log.info("Bluetooth device " + device.name + " connected.");
@@ -586,8 +640,7 @@ async function btPairDevice() {
 
 async function fakePairDevice() {
     btState.state = State.CONNECTING;
-    var forceSelection = true;
-    log.debug("fakePairDevice(" + forceSelection + ")");
+    log.debug("fakePairDevice()");
     try {
         var device = { name: "FakeBTDevice", gatt: { connected: true } };
         btState.btDevice = device;
@@ -617,14 +670,6 @@ async function btSubscribe() {
         if (!device?.gatt?.connected) {
             log.debug(`Connecting to GATT Server on ${device.name}...`);
             device.addEventListener('gattserverdisconnected', onDisconnected);
-            try {
-                if (btState.btService?.connected) {
-                    btState.btService.disconnect();
-                    btState.btService = null;
-                    await utils.sleep(100);
-                }
-            } catch (err) { }
-
             server = await device.gatt.connect();
             log.debug('> Found GATT server');
         }
@@ -637,11 +682,12 @@ async function btSubscribe() {
         if (btState.btService == null)
             throw new Error("GATT Service request failed");
         log.debug('> Found Owon service');
+        releaseCharacteristic(); // drop the handler of a previous subscription
         btState.charRead = await btState.btService.getCharacteristic(BlueToothOWON.NotificationsUuid);
         log.debug('> Found notifications characteristic');
         btState.response = null;
         btState.charRead.addEventListener('characteristicvaluechanged', handleNotifications);
-        btState.charRead.startNotifications();
+        await btState.charRead.startNotifications();
         log.info('> Bluetooth interfaces ready.');
         btState.stats["last_connect"] = new Date().toISOString();
         await utils.sleep(50);
@@ -657,7 +703,7 @@ async function btSubscribe() {
                 btState.btDevice?.gatt.disconnect();
             } catch (error) { }
         }
-        btState.charRead = null;
+        releaseCharacteristic();
         btState.state = State.DEVICE_PAIRED;
         btState.stats["exceptions"]++;
     }
@@ -687,6 +733,7 @@ async function fakeSubscribe() {
         btState.response = null;
         log.info('> Bluetooth interfaces ready.');
         btState.stats["last_connect"] = new Date().toISOString();
+        startFakeNotifications();
         await utils.sleep(10);
         btState.state = State.METER_INIT;
     }
@@ -699,13 +746,30 @@ async function fakeSubscribe() {
 }
 
 
+var fakeTimer = null;
+var fakeCounter = 0;
+
 /**
- * When idle, this function is called
+ * Simulation: emits a DC voltage notification (sine wave, +/-5.000 V) every 100 ms
  * */
-async function refresh() {
-    btState.state = State.BUSY;
-    // Do something
-    btState.state = State.IDLE;
+function startFakeNotifications() {
+    stopFakeNotifications();
+    fakeTimer = setInterval(() => {
+        var millivolts = Math.round(5000 * Math.sin(fakeCounter++ / 10.0));
+        var digits = Math.abs(millivolts) | (millivolts < 0 ? 0x8000 : 0);
+        var view = new DataView(new ArrayBuffer(PACKET_SIZE));
+        view.setUint16(0, (DCV << 6) | (4 << 3) | 3, true); // DCV, unit scale, 3 decimals
+        view.setUint16(2, 0x04, true); // autorange
+        view.setUint16(4, digits, true);
+        handleNotifications({ target: { value: view }, timeStamp: Date.now() });
+    }, 100);
+}
+
+function stopFakeNotifications() {
+    if (fakeTimer != null) {
+        clearInterval(fakeTimer);
+        fakeTimer = null;
+    }
 }
 
 function SetSimulation(value) {
@@ -719,4 +783,4 @@ function SetSimulation(value) {
 function SetPacketLog(value) {
     logging = value;
 }
-module.exports = { stateMachine, SetSimulation, btState, State, SetPacketLog };
+module.exports = { stateMachine, SetSimulation, btState, State, SetPacketLog, OnMeasurement, parseResponse, formatParsedResponse };
