@@ -80,6 +80,7 @@
 
         .multimeter-image {
             max-width: 100%;
+            max-height: 560px;
             height: auto;
         }
     </style>
@@ -88,7 +89,7 @@
     </header>
     <div class="container">
         <div class="row">
-            <div class="col">
+            <div class="col-12 col-md">
                 <p>
                     This webpage uses Web Bluetooth to get real-time readings from your Owon multimeter. A
                     Bluetooth 4.0+ capable device is required.
@@ -115,10 +116,10 @@
                 <!-- Plugin Script -->
                 <script src="./dist/lcd.js"></script>
             </div>
-            <div class="col">
+            <div class="col-12 col-md text-center">
                 <img src="dmm.png" alt="Owon B41T+ Digital Multimeter" class="multimeter-image" />
             </div>
-            <div class="col">
+            <div class="col-12 col-md">
                 <strong>Statistics:</strong>
                 <div id="stats" class="output"></div>
                 <details>
@@ -261,14 +262,14 @@
                 // Format stats for better readability
                 const stats = OwonBT.btState.stats || {};
                 statsElement.innerHTML = Object.entries(stats)
-                    .map(([key, value]) => `<strong>${key}:</strong> ${value}`)
+                    .map(([key, value]) => `<strong>${key}:</strong> ${formatStat(value)}`)
                     .join('<br/>');
 
                 if (OwonBT.btState.formattedResponse) {
                     const timestamp = OwonBT.btState.parsedResponse?.DateTime || new Date();
                     measureElement.innerHTML = `
-                        ${OwonBT.btState.formattedResponse}
-                        <br/><small class="text-muted">(${timestamp})</small>
+                        ${OwonBT.btState.formattedResponse} ${flagBadges(OwonBT.btState.parsedResponse)}
+                        <br/><small class="text-muted">${timestamp.toLocaleTimeString()}</small>
                     `;
 
                     updateLCDDisplay();
@@ -282,6 +283,27 @@
             }
         }
 
+        function formatStat(value) {
+            return (typeof value === 'number' && !Number.isInteger(value)) ? value.toFixed(1) : value;
+        }
+
+        // Badges for the meter indicators (hold, auto-range, low battery...)
+        function flagBadges(parsed) {
+            if (!parsed) return '';
+            const badges = [
+                ['Hold', 'HOLD', 'text-bg-primary'],
+                ['Relative', 'REL', 'text-bg-secondary'],
+                ['AutoRange', 'AUTO', 'text-bg-secondary'],
+                ['Min', 'MIN', 'text-bg-secondary'],
+                ['Max', 'MAX', 'text-bg-secondary'],
+                ['LowBattery', 'LOW BATTERY', 'text-bg-danger']
+            ];
+            return badges
+                .filter(([key]) => parsed[key])
+                .map(([, label, style]) => `<span class="badge ${style}">${label}</span>`)
+                .join(' ');
+        }
+
         function updateLCDDisplay() {
             if (!lcd || !OwonBT.btState.parsedResponse) return;
 
@@ -290,8 +312,10 @@
                 if (OwonBT.btState.parsedResponse.Overload) {
                     lcd.writeString({ string: "OL", offset: 0 });
                 } else {
+                    // Same number of decimals as on the meter display
                     const measurement = OwonBT.btState.parsedResponse.Measurement;
-                    const displayValue = measurement.toFixed(4).toString().padStart(10, " ");
+                    const decimals = Math.min(OwonBT.btState.parsedResponse.Decimal ?? 4, 6);
+                    const displayValue = measurement.toFixed(decimals).padStart(10, " ");
                     lcd.writeString({ string: displayValue, offset: 0 });
                 }
             } catch (error) {
