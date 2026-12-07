@@ -4,74 +4,58 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-This is a JavaScript library for interfacing with the OWON B41T+ digital multimeter via Web Bluetooth. The project enables browser-based communication with the multimeter to read measurements in real-time.
+JavaScript library (npm package `owonb41t`) that reads live measurements from an OWON B41T+ digital multimeter over Web Bluetooth, plus a demo page (`multimeter.html`, served from GitHub Pages at https://pbrunot.github.io/owonb41t/multimeter.html).
 
-## Development Commands
+## Commands
 
-### Build Commands
-- `npm run dev` - Build unminified development version to `./dist/bt-owon-bt.js`
-- `npm run dist` - Build minified production version to `./dist/bt-owon-bt.min.js`
+- `npm ci` - install dependencies
+- `npm test` - run Jest tests
+- `npx jest -t "btState has the right properties"` - run a single test by name
+- `npm run dev` - Browserify bundle to `dist/bt-owon-bt.js` (unminified, global `OwonBT`)
+- `npm run dist` - minified bundle + source map to `dist/bt-owon-bt.min.js`
 
-### Testing
-- `npm test` - Run Jest tests
+There is no linter configured.
 
-### Package Management
-- `npm ci` - Install dependencies (preferred for CI/clean installs)
+## Release / build artifacts
 
-## Core Architecture
+- `dist/` is **committed** and is what consumers use. `multimeter.html` loads `./dist/bt-owon-bt.js` (the *dev* build), so after changing `owon.js`, `webbluetooth.js` or `utils.js`, run `npm run dev` (and `npm run dist`) and commit the regenerated bundles, otherwise the GitHub Pages demo keeps running old code.
+- `dist/lcd.js` is a prebuilt copy of the `dot-matrix-lcd` dependency (global `LCD`) used only by the demo page; it is not produced by any npm script.
+- `.github/workflows/publish.yml` runs on **every push to `main`**: `npm ci`, both builds, tests, then `npm publish` via npm trusted publishing (OIDC — needs Node 24 / npm 11, no `NPM_TOKEN`). The publish step fails if `version` in `package.json` was not bumped, so bump it whenever a push to `main` should release.
 
-### Main Entry Point
-- `owon.js` - Main API module that exports Start(), Stop(), SetLogLevel() functions and exposes btState object
+## Architecture
 
-### Core Modules
-- `webbluetooth.js` - Contains the main Bluetooth state machine and protocol implementation
-  - Implements Bluetooth Low Energy communication using Web Bluetooth API
-  - Handles device pairing, service discovery, and notification subscriptions
-  - Contains protocol parser for OWON B35/B41T+ data format
-  - State machine with states: NOT_CONNECTED, CONNECTING, DEVICE_PAIRED, SUBSCRIBING, IDLE, BUSY, ERROR, STOPPING, STOPPED, METER_INIT, METER_INITIALIZING
+Three CommonJS source files, bundled with Browserify `--standalone OwonBT`:
 
-- `utils.js` - Utility functions for async operations and data conversion
-  - sleep(), waitFor(), waitForTimeout() - async helpers
-  - buf2hex(), hex2buf() - ArrayBuffer conversion utilities
+- `owon.js` - public API: `Start()`, `Stop()`, `SetLogLevel()`, `SetPacketLog()`, plus the `btState` object and `State` enum re-exported from `webbluetooth.js`.
+- `webbluetooth.js` - the state machine, Web Bluetooth calls and the protocol parser.
+- `utils.js` - `sleep` / `waitFor` / `waitForTimeout` polling helpers and `buf2hex` / `hex2buf`.
 
-### Protocol Implementation
-The project implements the OWON B35 protocol (compatible with B41T+):
-- Bluetooth service UUID: `0000fff0-0000-1000-8000-00805f9b34fb`
-- Notifications UUID: `0000fff4-0000-1000-8000-00805f9b34fb`
-- Each notification contains 3 int16 values: measurement type/decimals/units, measure type flags, and display digits with sign bit
+### State machine (polling, not event-driven)
 
-### Frontend Integration
-- `multimeter.html` - Demo web interface using Bootstrap and Chart.js
-- Built files in `dist/` are standalone and can be included via script tags
-- Library exports `OwonBT` global when used in browser
+`stateMachine()` re-schedules itself every 450 ms (20 ms in simulation) until the state is `STOPPED`. Each tick picks one action from `btState.state`:
 
-### Build System
-- Uses Browserify to create standalone browser bundles
-- UglifyJS for minification with source maps
-- Jest for unit testing with jsdom environment
+`NOT_CONNECTED` → `btPairDevice` → `DEVICE_PAIRED` → `btSubscribe` → `METER_INIT` → `IDLE`
 
-## Key Implementation Details
+- All coordination goes through the single module-level `btState` object. The API does not use callbacks or events: `Start()` kicks the loop and then polls with `utils.waitFor` until `IDLE` or `STOPPED`; `Stop()` sets `btState.stopRequest` and polls until the loop exits; the frontend polls `btState.parsedResponse` / `formattedResponse` / `stats` on a timer.
+- `State` values are human-readable strings shown directly in the UI — compare against the `State` constants, never literals.
+- `Start()` must be triggered by a user gesture (Web Bluetooth `requestDevice` requirement).
+- Reconnect: the `gattserverdisconnected` handler sets state back to `DEVICE_PAIRED`, so the loop re-subscribes without re-pairing. `disconnect()` removes that listener first to avoid auto-reconnect on a deliberate stop. `SUBSCRIBING` times out after 30 s (1 s in simulation) by consecutive-tick count (`state_cpt`).
+- `ERROR` leads to `disconnect` → `STOPPED`; calling `Start()` again restarts.
+- The code was adapted from a Modbus meter project: `processCommand`, `refresh`, `meterInit`, `btState.command` and the `modbus_errors` / `requests` / `commands` stats are stubs or leftovers. The OWON meter is notification-only; nothing is written to it.
+- Simulation mode (`SetSimulation` in `webbluetooth.js`, swaps in `fakePairDevice` / `fakeSubscribe`) exists but is **not** exported through `owon.js` and generates no fake notifications.
 
-### State Management
-The core state is managed in `webbluetooth.js` through the `btState` object which contains:
-- Connection state and state machine status
-- Bluetooth device/service/characteristic references
-- Raw and parsed measurement data
-- Statistics and debugging information
+### Protocol (OWON B35, used by B41T+)
 
-### Error Handling
-- Auto-reconnection logic on GATT disconnections
-- Timeout handling for various operations (30s default, 1s in simulation)
-- Error states trigger cleanup and potential reconnection attempts
+Reference: https://github.com/DeanCording/owonb35. Service `0000fff0-…`, notify characteristic `0000fff4-…`. Each notification is 6 bytes (3 little-endian uint16), parsed in `parseResponse()`:
 
-### Data Flow
-1. User calls `OwonBT.Start()` to initiate connection
-2. State machine handles Bluetooth pairing and service discovery
-3. Notifications from multimeter are parsed and stored in `btState.parsedResponse`
-4. Frontend can read live data from `btState` object
-5. `OwonBT.Stop()` cleanly disconnects and stops state machine
+- word 0: bits 0-2 decimal places (7 = overload), bits 3-5 scale (1=n, 2=µ, 3=m, 4=unit, 5=k, 6=M), bits 6-9 function (DCV, ACV, DCA, ACA, Ohm, Cap, Hz, Duty, TempC, TempF, Diode, Continuity, hFE)
+- word 1: hold/auto/min/max flags — **not parsed**
+- word 2: display digits, MSB is the sign bit
 
-## Testing Strategy
-- Unit tests focus on API existence and state object structure
-- Uses Jest with jsdom environment for browser API mocking
-- Tests are in `tests/OwonBT.test.js`
+Output goes to `btState.parsedResponse` (`Measurement` is the displayed number, `Value` is normalized to base units) and `btState.formattedResponse` (display string).
+
+`SetPacketLog(true)` appends every raw + parsed notification to `localStorage["OwonBTTrace"]` for debugging.
+
+## Testing
+
+`tests/OwonBT.test.js` only checks that the API exports and `btState` properties exist. Jest runs in its default Node environment (`jest-environment-jsdom` is installed but not configured), so `navigator.bluetooth` and `window` are unavailable; the parser functions (`parseResponse`, `formatParsedResponse`) are not exported from `webbluetooth.js` and would need exporting to be unit-tested.
