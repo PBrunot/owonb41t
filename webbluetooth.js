@@ -87,8 +87,6 @@ async function stateMachine() {
     var TIMEOUT_MS = (simulation ? 1000 : 30000); // Give up some operations after X ms.
     btState.started = true;
 
-    log.debug("Current state:" + btState.state);
-
     // Consecutive state counted. Can be used to timeout.
     if (btState.state == btState.prev_state) {
         btState.state_cpt++;
@@ -101,7 +99,10 @@ async function stateMachine() {
         btState.state = State.STOPPING;
     }
 
-    log.debug("\tState:" + btState.state);
+    // Only trace the state when it changes, to keep the debug log readable
+    if (btState.state != btState.prev_state) {
+        log.debug("State: " + btState.prev_state + " -> " + btState.state);
+    }
     switch (btState.state) {
         case State.NOT_CONNECTED: // initial state on Start()
             if (simulation) {
@@ -390,7 +391,15 @@ const Diode = 0xA;
 const Continuity = 0xB;
 const hFE = 0xC;
 
-function formatParsedResponse(fun, measurement, scale, overload) {
+/**
+ * Text for a measurement, e.g. "Vdc=0.0109 V"
+ * @param {number} fun function code
+ * @param {number} measurement displayed number
+ * @param {number} scale scale code
+ * @param {boolean} overload
+ * @param {number} [decimal] decimals shown on the meter; keeps the trailing zeros when given
+ */
+function formatParsedResponse(fun, measurement, scale, overload, decimal) {
     var measure = "?";
     var units = "";
 
@@ -483,7 +492,8 @@ function formatParsedResponse(fun, measurement, scale, overload) {
         return measure + " **OVERLOAD** " + scale + units;
     }
     else {
-        return measure + measurement + " " + scale + units;
+        var digits = (Number.isInteger(decimal) && decimal >= 0 && decimal < 7) ? measurement.toFixed(decimal) : String(measurement);
+        return measure + digits + " " + scale + units;
     }
 }
 
@@ -592,7 +602,7 @@ function parseResponse(buffer, timestamp) {
         "Min": (flags & 0x10) != 0,
         "Max": (flags & 0x20) != 0
     };
-    btState.formattedResponse = formatParsedResponse(func, measurement, scale, overload);
+    btState.formattedResponse = formatParsedResponse(func, measurement, scale, overload, decimal);
 }
 
 
