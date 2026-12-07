@@ -173,6 +173,15 @@ describe('Simulation', () => {
         expect(OwonBT.btState.formattedResponse).toBe('');
     })
 
+    test('connection steps run back to back, without waiting between states', async () => {
+        const begin = Date.now();
+        expect(await OwonBT.Start()).toBe(true);
+        const elapsed = Date.now() - begin;
+        // Simulated pairing (50 ms) and subscribing (10 ms), plus the polling of Start() (up to 125 ms)
+        expect(elapsed).toBeLessThan(350);
+        expect(await OwonBT.Stop()).toBe(true);
+    })
+
     test('reconnects after a disconnect event, as seen on a real meter', async () => {
         expect(await OwonBT.Start()).toBe(true);
         expect(await utils.waitForTimeout(() => OwonBT.btState.parsedResponse != null, 5)).toBe(true);

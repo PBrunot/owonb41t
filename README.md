@@ -8,10 +8,17 @@ Test it here in your browser: [Github webpage](https://pbrunot.github.io/owonb41
 
 # Usage
 
-Include `dist/bt-owon-bt.min.js` with a script tag (global `OwonBT`), or `require('owonb41t')` with a bundler.
+Install from npm:
+
+```
+npm install owonb41t
+```
+
+Then include `dist/bt-owon-bt.min.js` with a script tag (global `OwonBT`), or `require('owonb41t')` with a bundler.
 
 ```js
-// Must be called from a user gesture (e.g. a button click)
+// Must be called from a user gesture (e.g. a button click).
+// The browser shows its pairing dialog: the meter appears as "BDM" or "LILLIPUT".
 await OwonBT.Start();
 
 // Called after each notification from the meter
@@ -26,11 +33,39 @@ OwonBT.btState.parsedResponse;      // parsed object, null when not connected
 await OwonBT.Stop();
 ```
 
+The parsed measurement has these fields:
+
+| Field | Content |
+| --- | --- |
+| `Function`, `Function description` | Function code (0 = DC voltage, 1 = AC voltage, 2 = DC current, 3 = AC current, 4 = resistance, 5 = capacitance, 6 = frequency, 7 = duty cycle, 8 = °C, 9 = °F, 10 = diode, 11 = continuity, 12 = hFE) and its text |
+| `Measurement`, `Decimal`, `Scale` | Number as shown on the meter, its number of decimals, and the range prefix (1 = n, 2 = µ, 3 = m, 4 = none, 5 = k, 6 = M) |
+| `Value` | The measurement converted to the base unit (V, A, Ohm, F, Hz...) |
+| `Overload` | `true` when the meter displays an overload |
+| `Hold`, `Relative`, `AutoRange`, `Min`, `Max`, `LowBattery` | Meter indicators |
+| `Timestamp` | Date of the notification |
+
+Other state is available in `OwonBT.btState`: `state` (one of the `OwonBT.State` texts) and `stats` (counters such as responses, disconnections and stalls).
+
+If the connection drops, the library reconnects to the same meter on its own, without a new pairing dialog, until `Stop()` is called.
+
+Options and helpers:
+
 - `OwonBT.btState.options.deviceFilters` - optional [Web Bluetooth scan filters](https://developer.mozilla.org/en-US/docs/Web/API/Bluetooth/requestDevice#filters) to shorten the pairing dialog. By default all nearby devices are listed.
 - `OwonBT.btState.options.dataTimeoutMs` - when the meter stays silent for this long (default 3000 ms, 0 to disable), the last measurement is dropped instead of being shown as live. `parsedResponse` is also `null` while reconnecting after a disconnection.
 - `OwonBT.SetSimulation(true)` - no bluetooth: `Start()` emits a simulated DC voltage, useful for UI development and tests.
 - `OwonBT.SetLogLevel(0-5)` - logging verbosity (0=TRACE, 5=SILENT).
 - `OwonBT.SetPacketLog(true)` - trace the last 2000 packets into `localStorage["OwonBTTrace"]`.
+
+# Development
+
+```
+npm ci          # install dependencies
+npm test        # run the tests (parser, simulated connection, packets captured from a real meter)
+npm run dev     # build dist/bt-owon-bt.js, used by multimeter.html
+npm run dist    # build dist/bt-owon-bt.min.js
+```
+
+The bundles in `dist/` are committed: rebuild them after changing the sources.
 
 # Requirements
 

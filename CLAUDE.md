@@ -34,7 +34,7 @@ Three CommonJS source files, bundled with Browserify `--standalone OwonBT`:
 
 ### State machine (polling, not event-driven)
 
-`stateMachine()` re-schedules itself every 450 ms (20 ms in simulation) until the state is `STOPPED`. Each tick picks one action from `btState.state`:
+`stateMachine()` re-schedules itself every 450 ms (20 ms in simulation) until the state is `STOPPED`, or immediately when the action it just ran changed the state, so the connection steps run back to back. Each tick picks one action from `btState.state` and logs its duration at debug level:
 
 `NOT_CONNECTED` → `btPairDevice` → `DEVICE_PAIRED` → `btSubscribe` → `METER_INIT` → `IDLE`
 
