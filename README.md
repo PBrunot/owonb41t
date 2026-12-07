@@ -6,6 +6,31 @@ Test it here in your browser: [Github webpage](https://pbrunot.github.io/owonb41
 
 ![image](https://github.com/PBrunot/owonb41t/assets/6236243/b0cb0a81-5eff-47bf-b08c-5f332fa6a527)
 
+# Usage
+
+Include `dist/bt-owon-bt.min.js` with a script tag (global `OwonBT`), or `require('owonb41t')` with a bundler.
+
+```js
+// Must be called from a user gesture (e.g. a button click)
+await OwonBT.Start();
+
+// Called after each notification from the meter
+const unsubscribe = OwonBT.OnMeasurement(m => {
+    console.log(m["Function description"], m.Value, m.Hold, m.LowBattery);
+});
+
+// Or poll the latest values
+OwonBT.btState.formattedResponse;   // e.g. "Vdc=1.234 V"
+OwonBT.btState.parsedResponse;      // parsed object, null when not connected
+
+await OwonBT.Stop();
+```
+
+- `OwonBT.btState.options.deviceFilters` - optional [Web Bluetooth scan filters](https://developer.mozilla.org/en-US/docs/Web/API/Bluetooth/requestDevice#filters) to shorten the pairing dialog. By default all nearby devices are listed.
+- `OwonBT.SetSimulation(true)` - no bluetooth: `Start()` emits a simulated DC voltage, useful for UI development and tests.
+- `OwonBT.SetLogLevel(0-5)` - logging verbosity (0=TRACE, 5=SILENT).
+- `OwonBT.SetPacketLog(true)` - trace the last 2000 packets into `localStorage["OwonBTTrace"]`.
+
 # Requirements
 
 - It requires a modern browser with Javascript Bluetooth enabled (tested with Chrome and Edge)
@@ -20,7 +45,7 @@ B41T+ follows B35 protocol, which is described here : https://github.com/DeanCor
 
 Basically every BT notification contains 3 int16:
 - one identifying the active measure, the number of decimals, and the units
-- one identifying the measure type (hold/auto/max/min...) * this one is not parsed at the moment *
+- one identifying the measure type (hold/relative/auto/low battery/min/max)
 - one containing the displays digits with most significant bit used as sign bit 
 
 # Bluetooth with Javascript

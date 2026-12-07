@@ -3,6 +3,14 @@
   "version": "1.0.0",
   "description": "A web-bluetooth interface for the OWON B41T+ multimeter",
   "main": "owon.js",
+  "files": [
+    "owon.js",
+    "webbluetooth.js",
+    "utils.js",
+    "dist/bt-owon-bt.js",
+    "dist/bt-owon-bt.min.js",
+    "dist/bt-owon-bt.min.js.map"
+  ],
   "scripts": {
     "test": "jest",
     "dist": "browserify owon.js --standalone OwonBT --debug | uglifyjs --source-map -o ./dist/bt-owon-bt.min.js",
@@ -21,17 +29,17 @@
     "B41T+"
   ],
   "author": "Pascal Brunot",
-  "license": "ISC",
+  "license": "MIT",
   "bugs": {
     "url": "https://github.com/PBrunot/owonb41t/issues"
   },
   "homepage": "https://github.com/PBrunot/owonb41t#readme",
   "dependencies": {
-    "dot-matrix-lcd": "^1.0.0",
     "loglevel": "^1.9.2"
   },
   "devDependencies": {
     "browserify": "^17.0.1",
+    "dot-matrix-lcd": "^1.0.0",
     "jest": "^30.5.2",
     "jest-environment-jsdom": "^30.5.2",
     "uglify-js": "^3.19.3"
