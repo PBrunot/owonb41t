@@ -181,18 +181,24 @@ async function stateMachine() {
     }
 
     btState.prev_state = btState.state;
+    var stateBefore = btState.state;
 
     if (nextAction != undefined) {
+        var actionStart = Date.now();
         log.debug("\tExecuting:" + nextAction.name);
         try {
             await nextAction();
+            log.debug("\t" + nextAction.name + " took " + (Date.now() - actionStart) + " ms");
         }
         catch (e) {
             log.error("Exception in state machine", e);
         }
     }
     if (btState.state != State.STOPPED) {
-        utils.sleep(DELAY_MS).then(() => stateMachine()); // Recheck status in DELAY_MS ms
+        // When the action moved to another state, run the next step right away:
+        // waiting a full period between each connection step only adds delay.
+        var delay = (btState.state != stateBefore) ? 0 : DELAY_MS;
+        utils.sleep(delay).then(() => stateMachine());
     }
     else {
         log.debug("\tTerminating State machine");
@@ -656,7 +662,6 @@ async function btPairDevice() {
         btState.btDevice = device;
         btState.state = State.DEVICE_PAIRED;
         log.info("Bluetooth device " + device.name + " connected.");
-        await utils.sleep(500);
     }
     catch (err) {
         log.warn("** error while connecting: " + err.message);
@@ -724,7 +729,6 @@ async function btSubscribe() {
         await btState.charRead.startNotifications();
         log.info('> Bluetooth interfaces ready.');
         btState.stats["last_connect"] = new Date().toISOString();
-        await utils.sleep(50);
         btState.state = State.METER_INIT;
     }
     catch (err) {
