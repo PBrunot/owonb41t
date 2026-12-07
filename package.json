@@ -1,6 +1,6 @@
 {
   "name": "owonb41t",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "A web-bluetooth interface for the OWON B41T+ multimeter",
   "main": "owon.js",
   "files": [
