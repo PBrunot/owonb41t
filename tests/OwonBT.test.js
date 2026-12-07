@@ -173,6 +173,59 @@ describe('Simulation', () => {
         expect(OwonBT.btState.formattedResponse).toBe('');
     })
 
+    test('reconnects after a disconnect event, as seen on a real meter', async () => {
+        expect(await OwonBT.Start()).toBe(true);
+        expect(await utils.waitForTimeout(() => OwonBT.btState.parsedResponse != null, 5)).toBe(true);
+        const disconnects = OwonBT.btState.stats["GATT disconnects"];
+        const subscribes = OwonBT.btState.stats["subcribes"];
+
+        await BT.onDisconnected();
+        // The stale measurement is dropped and the state machine resubscribes without pairing again
+        expect(OwonBT.btState.state).toBe(OwonBT.State.DEVICE_PAIRED);
+        expect(OwonBT.btState.parsedResponse).toBeNull();
+        expect(OwonBT.btState.formattedResponse).toBe('');
+        expect(OwonBT.btState.stats["GATT disconnects"]).toBe(disconnects + 1);
+
+        expect(await utils.waitForTimeout(() => OwonBT.btState.state == OwonBT.State.IDLE && OwonBT.btState.parsedResponse != null, 5)).toBe(true);
+        expect(OwonBT.btState.stats["subcribes"]).toBe(subscribes + 1);
+        expect(await OwonBT.Stop()).toBe(true);
+    })
+
+    test('a disconnect event after Stop does not restart anything', async () => {
+        expect(await OwonBT.Start()).toBe(true);
+        expect(await OwonBT.Stop()).toBe(true);
+
+        await BT.onDisconnected();
+        expect(OwonBT.btState.state).toBe(OwonBT.State.STOPPED);
+        expect(OwonBT.btState.started).toBe(false);
+        expect(await OwonBT.Stop()).toBe(true);
+    })
+
+    test('measurement is dropped when the meter goes silent', async () => {
+        const previous = OwonBT.btState.options.dataTimeoutMs;
+        OwonBT.btState.options.dataTimeoutMs = 300;
+        try {
+            expect(await OwonBT.Start()).toBe(true);
+            expect(await utils.waitForTimeout(() => OwonBT.btState.parsedResponse != null, 5)).toBe(true);
+            const stalls = OwonBT.btState.stats["stalls"];
+
+            // Link stalls: still connected, but no more notifications
+            BT.stopFakeNotifications();
+            expect(await utils.waitForTimeout(() => OwonBT.btState.parsedResponse == null, 5)).toBe(true);
+            expect(OwonBT.btState.state).toBe(OwonBT.State.IDLE);
+            expect(OwonBT.btState.formattedResponse).toBe('');
+            expect(OwonBT.btState.stats["stalls"]).toBe(stalls + 1);
+
+            // Data resumes
+            BT.startFakeNotifications();
+            expect(await utils.waitForTimeout(() => OwonBT.btState.parsedResponse != null, 5)).toBe(true);
+            expect(OwonBT.btState.stats["stalls"]).toBe(stalls + 1);
+        } finally {
+            OwonBT.btState.options.dataTimeoutMs = previous;
+            await OwonBT.Stop();
+        }
+    })
+
     test('can restart after Stop', async () => {
         expect(await OwonBT.Start()).toBe(true);
         expect(await utils.waitForTimeout(() => OwonBT.btState.parsedResponse != null, 5)).toBe(true);
