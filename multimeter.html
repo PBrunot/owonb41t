@@ -244,6 +244,7 @@
         // Application state
         let chartData = [];
         let previousData = null;
+        let lcdShowsValue = false;
         let isDebugEnabled = false;
 
         function updateStatus() {
@@ -275,6 +276,12 @@
                     updateLCDDisplay();
                 } else {
                     measureElement.innerHTML = '<span class="text-muted">No data available</span>';
+                    if (lcd && lcdShowsValue) {
+                        // The reading is gone (meter silent, disconnected or stopped)
+                        lcdShowsValue = false;
+                        lcd.clearScreen();
+                        lcd.writeString({ string: "NO DATA", offset: 0 });
+                    }
                 }
             } catch (error) {
                 console.error('Error updating status:', error);
@@ -306,6 +313,7 @@
             if (!lcd || !OwonBT.btState.parsedResponse) return;
 
             try {
+                lcdShowsValue = true;
                 lcd.clearScreen();
                 if (OwonBT.btState.parsedResponse.Overload) {
                     lcd.writeString({ string: "OL", offset: 0 });
@@ -362,6 +370,7 @@
                 document.getElementById("btnStop").disabled = true;
                 await OwonBT.Stop();
                 if (lcd) {
+                    lcdShowsValue = false;
                     lcd.clearScreen();
                     lcd.writeString({ string: "STOPPED", offset: 0 });
                 }

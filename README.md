@@ -27,6 +27,7 @@ await OwonBT.Stop();
 ```
 
 - `OwonBT.btState.options.deviceFilters` - optional [Web Bluetooth scan filters](https://developer.mozilla.org/en-US/docs/Web/API/Bluetooth/requestDevice#filters) to shorten the pairing dialog. By default all nearby devices are listed.
+- `OwonBT.btState.options.dataTimeoutMs` - when the meter stays silent for this long (default 3000 ms, 0 to disable), the last measurement is dropped instead of being shown as live. `parsedResponse` is also `null` while reconnecting after a disconnection.
 - `OwonBT.SetSimulation(true)` - no bluetooth: `Start()` emits a simulated DC voltage, useful for UI development and tests.
 - `OwonBT.SetLogLevel(0-5)` - logging verbosity (0=TRACE, 5=SILENT).
 - `OwonBT.SetPacketLog(true)` - trace the last 2000 packets into `localStorage["OwonBTTrace"]`.

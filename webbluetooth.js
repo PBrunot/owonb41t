@@ -65,13 +65,17 @@ class APIState {
             "subcribes": 0,
             "responseTime": 0.0,
             "lastResponseTime": 0.0,
+            "stalls": 0,
             "last_connect": new Date(2020, 1, 1).toISOString()
         };
 
         this.options = {
             // Optional array of Web Bluetooth scan filters, e.g. [{ namePrefix: "BDM" }].
             // When null, all nearby devices are listed in the browser pairing dialog.
-            "deviceFilters": null
+            "deviceFilters": null,
+            // The meter sends about two notifications per second. When none arrives for this
+            // long while connected, the last measurement is dropped instead of being shown as live.
+            "dataTimeoutMs": 3000
         }
     }
 }
@@ -146,8 +150,9 @@ async function stateMachine() {
                 btState.state_cpt = 0;
             }
             break;
-        case State.IDLE: // receiving notifications, nothing to do
+        case State.IDLE: // receiving notifications
             nextAction = undefined;
+            checkDataStall();
             break;
         case State.ERROR: // anytime an error happens
             nextAction = disconnect;
@@ -239,6 +244,24 @@ function releaseCharacteristic() {
 /**
  * Forget the last measurement, so that stale values are not presented as live.
  * */
+var lastNotificationMs = 0;
+
+/**
+ * A stalled link stops delivering notifications several seconds before the browser
+ * reports the disconnection. Forget the last measurement meanwhile.
+ * */
+function checkDataStall() {
+    var timeout = btState.options?.dataTimeoutMs;
+    if (!(timeout > 0) || btState.parsedResponse == null) {
+        return;
+    }
+    if (Date.now() - lastNotificationMs > timeout) {
+        log.warn("No data from the meter for " + timeout + " ms, measurement dropped");
+        btState.stats["stalls"]++;
+        clearMeasurement();
+    }
+}
+
 function clearMeasurement() {
     btState.response = null;
     btState.parsedResponse = null;
@@ -359,6 +382,7 @@ function handleNotifications(event) {
         delay = event.timeStamp - lastTimeStamp; // ms between notifications
     }
     lastTimeStamp = event.timeStamp;
+    lastNotificationMs = Date.now();
 
     parseResponse(buffer, btState.responseTimeStamp);
 
@@ -793,4 +817,8 @@ function SetSimulation(value) {
 function SetPacketLog(value) {
     logging = value;
 }
-module.exports = { stateMachine, SetSimulation, btState, State, SetPacketLog, OnMeasurement, parseResponse, formatParsedResponse };
+module.exports = {
+    stateMachine, SetSimulation, btState, State, SetPacketLog, OnMeasurement, parseResponse, formatParsedResponse,
+    // For tests only
+    onDisconnected, startFakeNotifications, stopFakeNotifications
+};
