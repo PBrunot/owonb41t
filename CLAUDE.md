@@ -61,4 +61,4 @@ Output goes to `btState.parsedResponse` (`Measurement` is the displayed number, 
 
 ## Testing
 
-`tests/OwonBT.test.js` covers the API surface, the parser (`parseResponse` / `formatParsedResponse` are exported from `webbluetooth.js` for this, fed with `utils.hex2buf` packets) and a full Start → measurements → Stop cycle in simulation mode. Jest runs in its default Node environment (`jest-environment-jsdom` is installed but not configured), so `navigator.bluetooth`, `window` and `localStorage` are unavailable; the real Bluetooth path can only be checked in a browser with the meter.
+`tests/OwonBT.test.js` covers the API surface, the parser (`parseResponse` / `formatParsedResponse` are exported from `webbluetooth.js` for this, fed with `utils.hex2buf` packets, including `tests/fixtures/b41t-dcv-capture.json`, 157 notifications captured from a real B41T+) and a full Start → measurements → Stop cycle in simulation mode. Jest runs in its default Node environment (`jest-environment-jsdom` is installed but not configured), so `navigator.bluetooth`, `window` and `localStorage` are unavailable; the real Bluetooth path can only be checked in a browser with the meter.

@@ -86,7 +86,57 @@ describe('Protocol parser', () => {
     })
     test('temperature units', () => {
         parse('61 02 00 00 d2 00'); // TempF, unit scale, 1 decimal
-        expect(OwonBT.btState.formattedResponse).toBe('Temperature=21 °F');
+        expect(OwonBT.btState.formattedResponse).toBe('Temperature=21.0 °F');
+    })
+})
+
+describe('Packets captured from a real B41T+', () => {
+    const capture = require('./fixtures/b41t-dcv-capture.json');
+
+    function parse(hex) {
+        BT.parseResponse(utils.hex2buf(hex), new Date());
+        return { parsed: OwonBT.btState.parsedResponse, text: OwonBT.btState.formattedResponse };
+    }
+
+    test('V DC position, autorange (the meter sets the upper bits of the first word)', () => {
+        const r = parse('24 f0 04 00 6d 00');
+        expect(r.parsed).toMatchObject({ Function: 0, Decimal: 4, Scale: 4, Overload: false, AutoRange: true, Hold: false, LowBattery: false });
+        expect(r.parsed.Measurement).toBeCloseTo(0.0109);
+        expect(r.parsed.Value).toBeCloseTo(0.0109);
+        expect(r.text).toBe('Vdc=0.0109 V');
+
+        const negative = parse('24 f0 04 00 3d 80');
+        expect(negative.parsed.Measurement).toBeCloseTo(-0.0061);
+        expect(negative.text).toBe('Vdc=-0.0061 V');
+    })
+    test('mV DC position, manual range', () => {
+        const r = parse('1a f0 00 00 e7 1b');
+        expect(r.parsed).toMatchObject({ Function: 0, Decimal: 2, Scale: 3, Overload: false, AutoRange: false });
+        expect(r.parsed.Measurement).toBeCloseTo(71.43);
+        expect(r.parsed.Value).toBeCloseTo(0.07143);
+        expect(r.text).toBe('Vdc=71.43 mV');
+
+        const negative = parse('1a f0 00 00 34 8c');
+        expect(negative.parsed.Measurement).toBeCloseTo(-31.24);
+        expect(negative.parsed.Value).toBeCloseTo(-0.03124);
+    })
+    test('trailing zeros are kept, as on the meter display', () => {
+        expect(parse('1a f0 00 00 0a 00').text).toBe('Vdc=0.10 mV');
+        expect(parse('1a f0 00 00 00 00').text).toBe('Vdc=0.00 mV');
+        // The meter also sends a negative zero
+        expect(parse('1a f0 00 00 00 80').text).toBe('Vdc=0.00 mV');
+    })
+    test('the whole capture parses as DC voltage within range', () => {
+        expect(capture.packets.length).toBeGreaterThan(100);
+        for (const hex of capture.packets) {
+            const { parsed, text } = parse(hex);
+            expect(parsed.Function).toBe(0);
+            expect(parsed.Overload).toBe(false);
+            expect(Number.isFinite(parsed.Value)).toBe(true);
+            expect(Math.abs(parsed.Value)).toBeLessThan(1);
+            expect(parsed.Value).toBeCloseTo(parsed.Measurement * (parsed.Scale == 3 ? 0.001 : 1));
+            expect(text).toMatch(/^Vdc=-?\d+\.\d+ m?V$/);
+        }
     })
 })
 
